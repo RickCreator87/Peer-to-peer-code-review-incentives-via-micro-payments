@@ -1,0 +1,74 @@
+// context/Web3Context.jsx
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { ethers } from 'ethers';
+import CodeReviewMarketplace from '../artifacts/contracts/CodeReviewMarketplace.sol/CodeReviewMarketplace.json';
+
+const Web3Context = createContext();
+
+export const useWeb3 = () => useContext(Web3Context);
+
+export const Web3Provider = ({ children }) => {
+  const [account, setAccount] = useState(null);
+  const [contract, setContract] = useState(null);
+  const [signer, setSigner] = useState(null);
+  const [isConnected, setIsConnected] = useState(false);
+
+  useEffect(() => {
+    checkConnection();
+  }, []);
+
+  const checkConnection = async () => {
+    if (window.ethereum) {
+      const accounts = await window.ethereum.request({ 
+        method: 'eth_accounts' 
+      });
+      
+      if (accounts.length > 0) {
+        await connectWallet();
+      }
+    }
+  };
+
+  const connectWallet = async () => {
+    try {
+      if (!window.ethereum) {
+        alert('Please install MetaMask!');
+        return;
+      }
+
+      const provider = new ethers.providers.Web3Provider(window.ethereum);
+      await provider.send("eth_requestAccounts", []);
+      
+      const signer = provider.getSigner();
+      const account = await signer.getAddress();
+      
+      const contractAddress = process.env.REACT_APP_CONTRACT_ADDRESS;
+      const contract = new ethers.Contract(
+        contractAddress,
+        CodeReviewMarketplace.abi,
+        signer
+      );
+
+      setAccount(account);
+      setContract(contract);
+      setSigner(signer);
+      setIsConnected(true);
+    } catch (error) {
+      console.error('Error connecting wallet:', error);
+    }
+  };
+
+  const value = {
+    account,
+    contract,
+    signer,
+    isConnected,
+    connectWallet
+  };
+
+  return (
+    <Web3Context.Provider value={value}>
+      {children}
+    </Web3Context.Provider>
+  );
+};
