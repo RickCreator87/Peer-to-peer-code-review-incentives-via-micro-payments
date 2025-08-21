@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.0;
+
+import "@openzeppelin/contracts/security/ReentrancyGuard.sol";
+import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
+contract CodeReviewMarketplace is ReentrancyGuard {
+    struct ReviewRequest {
+        address author;
+        string codeHash; // IPFS hash of the code
+        uint256 bounty;
+        uint256 deadline;
+        bool isActive;
+        address[] reviewers;
+        mapping(address => Review) reviews;
+    }
+
+    struct Review {
+        string feedbackHash; // IPFS hash of feedback
+        uint256 rating;
+        bool isCompleted;
+        bool isPaid;
+    }
+
+    IERC20 public paymentToken;
+    uint256 public platformFee; // 1-100 basis points
+    address public platformWallet;
+    
+    mapping(uint256 => ReviewRequest) public reviewRequests;
+    uint256 public requestCount;
+    
+    mapping(address => uint256) public reviewerReputation;
+    mapping(address => uint256) public authorReputation;
+
+    event ReviewRequestCreated(
+        uint256 requestId,
+        address author,
+        uint256 bounty,
+        uint256 deadline
+    );
+
+    event ReviewSubmitted(
+        uint256 requestId,
+        address reviewer,
+        string feedbackHash
+    );
+
+    event ReviewAccepted(
+        uint256 requestId,
+        address reviewer,
+        uint256 payout
+    );
+
+    constructor(address _paymentToken, uint256 _platformFee, address _platformWallet) {
+        paymentToken = IERC20(_paymentToken);
+        platformFee = _platformFee;
+        platformWallet = _platformWallet;
+    }
+
+    function createReviewRequest(
+        string memory _codeHash,
+        uint256 _bounty,
+        uint256 _duration
+    ) external nonReentrant {
+        require(_bounty > 0, "Bounty must be positive");
+        require(_duration <= 30 days, "Duration too long");
+
+        // Transfer bounty to contract
+        require(
+            paymentToken.transferFrom(msg.sender, address(this), _bounty),
+            "Transfer failed"
+        );
+
+        uint256 requestId = requestCount++;
+        ReviewRequest storage request = reviewRequests[requestId];
+        
+        request.author = msg.sender;
+        request.codeHash = _codeHash;
+        request.bounty = _bounty;
+        request.deadline = block.timestamp + _duration;
+        request.isActive = true;
+
+        emit ReviewRequestCreated(requestId, msg.sender, _bounty, request.deadline);
+    }
+
+    function submitReview(
+        uint256 _requestId,
+        string memory _feedbackHash,
+        uint256 _rating
+    ) external {
+        ReviewRequest storage request = reviewRequests[_requestId];
+        
+        require(request.isActive, "Request not active");
+        require(block.timestamp <= request.deadline, "Deadline passed");
+        require(request.reviews[msg.sender].isCompleted == false, "Already reviewed");
+
+        request.reviewers.push(msg.sender);
+        request.reviews[msg.sender] = Review({
+            feedbackHash: _feedbackHash,
+            rating: _rating,
+            isCompleted: true,
+            isPaid: false
+        });
+
+        emit ReviewSubmitted(_requestId, msg.sender, _feedbackHash);
+    }
+
+    function acceptReview(
+        uint256 _requestId,
+        address _reviewer
+    ) external nonReentrant {
+        ReviewRequest storage request = reviewRequests[_requestId];
+        
+        require(msg.sender == request.author, "Only author can accept");
+        require(request.reviews[_reviewer].isCompleted, "Review not completed");
+        require(!request.reviews[_reviewer].isPaid, "Already paid");
+
+        uint256 totalReviewers = request.reviewers.length;
+        uint256 payout = request.bounty / totalReviewers;
+        uint256 fee = (payout * platformFee) / 10000;
+        uint256 netPayout = payout - fee;
+
+        // Transfer payment to reviewer
+        require(
+            paymentToken.transfer(_reviewer, netPayout),
+            "Payout failed"
+        );
+        
+        // Transfer fee to platform
+        if (fee > 0) {
+            require(
+                paymentToken.transfer(platformWallet, fee),
+                "Fee transfer failed"
+            );
+        }
+
+        request.reviews[_reviewer].isPaid = true;
+        reviewerReputation[_reviewer] += request.reviews[_reviewer].rating;
+        authorReputation[request.author] += 1;
+
+        emit ReviewAccepted(_requestId, _reviewer, netPayout);
+    }
+
+    function getRequestReviewers(uint256 _requestId) 
+        external 
+        view 
+        returns (address[] memory) 
+    {
+        return reviewRequests[_requestId].reviewers;
+    }
+
+    function getReview(uint256 _requestId, address _reviewer)
+        external
+        view
+        returns (string memory, uint256, bool, bool)
+    {
+        Review memory review = reviewRequests[_requestId].reviews[_reviewer];
+        return (
+            review.feedbackHash,
+            review.rating,
+            review.isCompleted,
+            review.isPaid
+        );
+    }
+}
