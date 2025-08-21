@@ -1,0 +1,38 @@
+// routes/ipfs.js
+const express = require('express');
+const { IPFS } = require('ipfs');
+const router = express.Router();
+
+let ipfs;
+
+(async () => {
+  ipfs = await IPFS.create();
+})();
+
+router.post('/upload', async (req, res) => {
+  try {
+    const { content } = req.body;
+    const { cid } = await ipfs.add(content);
+    res.json({ hash: cid.toString() });
+  } catch (error) {
+    res.status(500).json({ error: 'IPFS upload failed' });
+  }
+});
+
+router.get('/:hash', async (req, res) => {
+  try {
+    const { hash } = req.params;
+    const chunks = [];
+    
+    for await (const chunk of ipfs.cat(hash)) {
+      chunks.push(chunk);
+    }
+    
+    const content = Buffer.concat(chunks).toString();
+    res.send(content);
+  } catch (error) {
+    res.status(500).json({ error: 'IPFS retrieval failed' });
+  }
+});
+
+module.exports = router;
